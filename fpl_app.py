@@ -587,47 +587,54 @@ def score_single_fixture(
 
     # 1. Core player attacking output (primary driver)
     if pos in ["FWD", "MID", "FORWARD", "MIDFIELDER"]:
-        attacking_pts = (xgi_p90 * 3.0) + (threat_p90 * 1.4)
+        attacking_pts = (xgi_p90 * 2.9) + (threat_p90 * 1.3)
     elif pos in ["DEF", "DEFENDER"]:
-        attacking_pts = (xgi_p90 * 2.2) + (threat_p90 * 0.9)
+        attacking_pts = (xgi_p90 * 2.1) + (threat_p90 * 0.9)
     else:
         attacking_pts = (xgi_p90 * 1.5) + (threat_p90 * 0.4)
 
-    attacking_pts = min(attacking_pts, 6.5)
+    attacking_pts = min(attacking_pts, 6.2)
 
-    # 2. Next opponent level (gentle FDR + FPL strength adjustment around 1.0)
+    # 2. Asymmetric Opponent Level (hard fixtures penalize more than easy fixtures boost)
     fdr = float(fdr_val if fdr_val is not None else 3.0)
-    fdr_nudge = 1.0 + ((3.0 - fdr) * 0.06)  # FDR 2 -> 1.06, FDR 3 -> 1.00, FDR 4 -> 0.94
+    if fdr <= 3.0:
+        fdr_nudge = 1.0 + ((3.0 - fdr) * 0.05)   # FDR 2 -> 1.05, FDR 1 -> 1.10
+    else:
+        fdr_nudge = 1.0 - ((fdr - 3.0) * 0.11)   # FDR 4 -> 0.89, FDR 5 -> 0.78
 
     opp_level_nudge = 1.0
     if opp_id and int(opp_id) in team_strength_map:
         s = team_strength_map[int(opp_id)]
         if pos in ["FWD", "MID", "FORWARD", "MIDFIELDER"]:
             opp_def = s["defence_home"] if not is_home else s["defence_away"]
-            opp_level_nudge = 1.0 + ((1100.0 - opp_def) / 2500.0)
+            diff = 1120.0 - opp_def
+            opp_level_nudge = 1.0 + (diff / 2800.0 if diff >= 0 else diff / 1600.0)
         else:
             opp_att = s["attack_home"] if not is_home else s["attack_away"]
-            opp_level_nudge = 1.0 + ((1100.0 - opp_att) / 2500.0)
+            diff = 1120.0 - opp_att
+            opp_level_nudge = 1.0 + (diff / 2800.0 if diff >= 0 else diff / 1600.0)
 
-    opp_level_nudge = max(0.90, min(1.10, opp_level_nudge))
+    opp_level_nudge = max(0.82, min(1.08, opp_level_nudge))
 
-    # 3. Opponent recent form (light nudge from goals conceded / scored per match)
+    # 3. Opponent Recent Form (tight defense / good form reduces expected returns)
     opp_scored = float(opp_scored_rate if opp_scored_rate is not None else 1.2)
     opp_conceded = float(opp_conceded_rate if opp_conceded_rate is not None else 1.2)
 
     if pos in ["FWD", "MID", "FORWARD", "MIDFIELDER"]:
-        opp_form_nudge = 1.0 + ((opp_conceded - 1.3) * 0.08)
+        conceded_diff = opp_conceded - 1.3
+        opp_form_nudge = 1.0 + (conceded_diff * 0.06 if conceded_diff >= 0 else conceded_diff * 0.12)
     else:
-        opp_form_nudge = 1.0 + ((1.2 - opp_scored) * 0.08)
+        scored_diff = 1.2 - opp_scored
+        opp_form_nudge = 1.0 + (scored_diff * 0.06 if scored_diff >= 0 else scored_diff * 0.12)
 
-    opp_form_nudge = max(0.90, min(1.10, opp_form_nudge))
+    opp_form_nudge = max(0.84, min(1.08, opp_form_nudge))
 
-    # Combined fixture multiplier kept in a balanced 0.78x - 1.25x range
-    fixture_factor = max(0.78, min(1.25, fdr_nudge * opp_level_nudge * opp_form_nudge))
+    # Combined fixture factor: ~0.62x in brutal away games up to ~1.22x in soft home games
+    fixture_factor = max(0.62, min(1.22, fdr_nudge * opp_level_nudge * opp_form_nudge))
 
-    # 4. Clean sheet / defensive baseline (milder fixture sensitivity)
+    # 4. Clean sheet & secondary components
     cs_base = 3.5 if pos in ["GKP", "DEF", "GOALKEEPER", "DEFENDER"] else (0.8 if pos in ["MID", "MIDFIELDER"] else 0.0)
-    defensive_pts = cs_base * (0.85 + 0.15 * fixture_factor) * 0.5
+    defensive_pts = cs_base * (0.75 + 0.25 * fixture_factor) * 0.5
 
     influence_pts = min(influence_p90 / 28.0, 1.2)
     bps_pts = min(bps_p90 / 35.0, 1.2)
@@ -636,14 +643,12 @@ def score_single_fixture(
     raw_upside = attacking_pts + defensive_pts + influence_pts + bps_pts
     pts = appearance_pts + (raw_upside * confidence * fixture_factor * own_team_mult)
 
-    # Small extra nudge only for extreme opponent concessions/attacks
     if pos in ["FWD", "MID", "FORWARD", "MIDFIELDER"] and opp_conceded >= 1.8:
         pts += 0.15
     if pos in ["DEFENDER", "DEF", "GOALKEEPER", "GKP"] and opp_scored <= 0.8:
         pts += 0.15
 
     return round(max(0.0, min(pts, 15.0)), 2)
-
 
 def calculate_predicted_points(row):
     return score_single_fixture(
