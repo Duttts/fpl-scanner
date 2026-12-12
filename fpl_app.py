@@ -839,15 +839,18 @@ filtered_df["transfer_action"] = filtered_df.apply(
     axis=1,
 )
 
-# --- PLAYER NAME SEARCH BAR ---
+# --- PLAYER NAME SEARCH BAR (SINGLE OR COMMA-SEPARATED SQUAD LIST) ---
 player_search = st.text_input(
-    "🔎 Search Player",
-    placeholder="Type a player name to filter the table...",
+    "🔎 Search Player(s)",
+    placeholder="Type a player name (e.g., Saka) or comma-separated names (e.g., Saka, Van Hecke, Palmer)...",
 )
 if player_search.strip():
-    filtered_df = filtered_df[
-        filtered_df["Player"].str.contains(player_search.strip(), case=False, na=False)
-    ]
+    search_terms = [t.strip() for t in player_search.split(",") if t.strip()]
+    if search_terms:
+        mask = pd.Series(False, index=filtered_df.index)
+        for term in search_terms:
+            mask = mask | filtered_df["Player"].str.contains(term, case=False, na=False)
+        filtered_df = filtered_df[mask]
 
 # --- TOP KPI SUMMARY CARDS ---
 if not filtered_df.empty:
