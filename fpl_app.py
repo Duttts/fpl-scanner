@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import pandas as pd
 import requests
 import streamlit as st
@@ -66,110 +67,122 @@ def build_defensive_metric(df):
 df_players = build_defensive_metric(df_players)
 
 
+def _fetch_single_player_history(pid, num_gameweeks):
+    try:
+        r = requests.get(
+            f"https://fantasy.premierleague.com/api/element-summary/{pid}/",
+            timeout=10,
+        )
+        if r.status_code != 200:
+            return None
+        history = r.json().get("history", [])
+        if not history:
+            return None
+
+        gw_groups = {}
+        for match in history:
+            gw = match.get("round")
+            if gw:
+                gw_groups.setdefault(gw, []).append(match)
+
+        sorted_gws = sorted(gw_groups.keys())
+        recent_gw_keys = sorted_gws[-num_gameweeks:]
+
+        recent_matches = []
+        for gw in recent_gw_keys:
+            recent_matches.extend(gw_groups[gw])
+
+        if not recent_matches:
+            return None
+
+        sum_mins = sum(int(g.get("minutes", 0) or 0) for g in recent_matches)
+        sum_xg = sum(float(g.get("expected_goals", 0) or 0) for g in recent_matches)
+        sum_xa = sum(float(g.get("expected_assists", 0) or 0) for g in recent_matches)
+        sum_inf = sum(float(g.get("influence", 0) or 0) for g in recent_matches)
+        sum_creat = sum(float(g.get("creativity", 0) or 0) for g in recent_matches)
+        sum_threat = sum(float(g.get("threat", 0) or 0) for g in recent_matches)
+        sum_pts = sum(int(g.get("total_points", 0) or 0) for g in recent_matches)
+        sum_bps = sum(int(g.get("bps", 0) or 0) for g in recent_matches)
+        sum_bonus = sum(int(g.get("bonus", 0) or 0) for g in recent_matches)
+        sum_cs = sum(int(g.get("clean_sheets", 0) or 0) for g in recent_matches)
+
+        sum_def = 0
+        for g in recent_matches:
+            for def_key in ["defensive_contributions", "clearances_blocks_interceptions"]:
+                if def_key in g:
+                    sum_def += int(g.get(def_key, 0) or 0)
+                    break
+
+        form_trend_val = 0.0
+        form_status = "Stable ➡️"
+
+        if len(recent_gw_keys) >= 4:
+            last_two_gws = recent_gw_keys[-2:]
+            baseline_gws = recent_gw_keys[:-2]
+
+            last_two_matches = [m for gw in last_two_gws for m in gw_groups[gw]]
+            baseline_matches = [m for gw in baseline_gws for m in gw_groups[gw]]
+
+            def get_composite_score(matches):
+                n = len(matches)
+                if n == 0:
+                    return 0.0
+                xgi = (
+                    sum(
+                        float(g.get("expected_goals", 0) or 0)
+                        + float(g.get("expected_assists", 0) or 0)
+                        for g in matches
+                    )
+                    / n
+                )
+                threat = (sum(float(g.get("threat", 0) or 0) for g in matches) / n) / 100.0
+                influence = (sum(float(g.get("influence", 0) or 0) for g in matches) / n) / 100.0
+                return (influence * 0.40) + (xgi * 0.30) + (threat * 0.30)
+
+            recent_score = get_composite_score(last_two_matches)
+            baseline_score = get_composite_score(baseline_matches)
+            form_trend_val = round(recent_score - baseline_score, 2)
+
+            if form_trend_val > 0.10:
+                form_status = "Surging 📈"
+            elif form_trend_val < -0.10:
+                form_status = "Cooling 📉"
+            else:
+                form_status = "Stable ➡️"
+
+        return {
+            "id": pid,
+            "minutes": sum_mins,
+            "total_points": sum_pts,
+            "expected_goals": sum_xg,
+            "expected_assists": sum_xa,
+            "expected_goal_involvements": sum_xg + sum_xa,
+            "influence": sum_inf,
+            "creativity": sum_creat,
+            "threat": sum_threat,
+            "bps": sum_bps,
+            "bonus": sum_bonus,
+            "clean_sheets": sum_cs,
+            "defensive_contributions": sum_def,
+            "form_trend_delta": form_trend_val,
+            "form_status": form_status,
+        }
+    except Exception:
+        return None
+
+
 @st.cache_data(ttl=3600)
-def fetch_rolling_data(player_ids, num_gameweeks=5):
+def fetch_rolling_data(player_ids, num_gameweeks=5, max_workers=12):
     rolling_records = []
-    for pid in player_ids:
-        try:
-            r = requests.get(
-                f"https://fantasy.premierleague.com/api/element-summary/{pid}/",
-                timeout=10,
-            )
-            if r.status_code == 200:
-                history = r.json().get("history", [])
-                if history:
-                    gw_groups = {}
-                    for match in history:
-                        gw = match.get("round")
-                        if gw:
-                            gw_groups.setdefault(gw, []).append(match)
+    if not player_ids:
+        return pd.DataFrame()
 
-                    sorted_gws = sorted(gw_groups.keys())
-                    recent_gw_keys = sorted_gws[-num_gameweeks:]
-
-                    recent_matches = []
-                    for gw in recent_gw_keys:
-                        recent_matches.extend(gw_groups[gw])
-
-                    if not recent_matches:
-                        continue
-
-                    sum_mins = sum(int(g.get("minutes", 0) or 0) for g in recent_matches)
-                    sum_xg = sum(float(g.get("expected_goals", 0) or 0) for g in recent_matches)
-                    sum_xa = sum(float(g.get("expected_assists", 0) or 0) for g in recent_matches)
-                    sum_inf = sum(float(g.get("influence", 0) or 0) for g in recent_matches)
-                    sum_creat = sum(float(g.get("creativity", 0) or 0) for g in recent_matches)
-                    sum_threat = sum(float(g.get("threat", 0) or 0) for g in recent_matches)
-                    sum_pts = sum(int(g.get("total_points", 0) or 0) for g in recent_matches)
-                    sum_bps = sum(int(g.get("bps", 0) or 0) for g in recent_matches)
-                    sum_bonus = sum(int(g.get("bonus", 0) or 0) for g in recent_matches)
-                    sum_cs = sum(int(g.get("clean_sheets", 0) or 0) for g in recent_matches)
-
-                    sum_def = 0
-                    for g in recent_matches:
-                        for def_key in ["defensive_contributions", "clearances_blocks_interceptions"]:
-                            if def_key in g:
-                                sum_def += int(g.get(def_key, 0) or 0)
-                                break
-
-                    form_trend_val = 0.0
-                    form_status = "Stable ➡️"
-
-                    if len(recent_gw_keys) >= 4:
-                        last_two_gws = recent_gw_keys[-2:]
-                        baseline_gws = recent_gw_keys[:-2]
-
-                        last_two_matches = [m for gw in last_two_gws for m in gw_groups[gw]]
-                        baseline_matches = [m for gw in baseline_gws for m in gw_groups[gw]]
-
-                        def get_composite_score(matches):
-                            n = len(matches)
-                            if n == 0:
-                                return 0.0
-
-                            xgi = (
-                                sum(
-                                    float(g.get("expected_goals", 0) or 0)
-                                    + float(g.get("expected_assists", 0) or 0)
-                                    for g in matches
-                                )
-                                / n
-                            )
-                            threat = (sum(float(g.get("threat", 0) or 0) for g in matches) / n) / 100.0
-                            influence = (sum(float(g.get("influence", 0) or 0) for g in matches) / n) / 100.0
-
-                            return (influence * 0.40) + (xgi * 0.30) + (threat * 0.30)
-
-                        recent_score = get_composite_score(last_two_matches)
-                        baseline_score = get_composite_score(baseline_matches)
-                        form_trend_val = round(recent_score - baseline_score, 2)
-
-                        if form_trend_val > 0.10:
-                            form_status = "Surging 📈"
-                        elif form_trend_val < -0.10:
-                            form_status = "Cooling 📉"
-                        else:
-                            form_status = "Stable ➡️"
-
-                    rolling_records.append({
-                        "id": pid,
-                        "minutes": sum_mins,
-                        "total_points": sum_pts,
-                        "expected_goals": sum_xg,
-                        "expected_assists": sum_xa,
-                        "expected_goal_involvements": sum_xg + sum_xa,
-                        "influence": sum_inf,
-                        "creativity": sum_creat,
-                        "threat": sum_threat,
-                        "bps": sum_bps,
-                        "bonus": sum_bonus,
-                        "clean_sheets": sum_cs,
-                        "defensive_contributions": sum_def,
-                        "form_trend_delta": form_trend_val,
-                        "form_status": form_status,
-                    })
-        except Exception:
-            continue
+    with ThreadPoolExecutor(max_workers=max_workers) as pool:
+        futures = [pool.submit(_fetch_single_player_history, pid, num_gameweeks) for pid in player_ids]
+        for fut in as_completed(futures):
+            rec = fut.result()
+            if rec is not None:
+                rolling_records.append(rec)
 
     if rolling_records:
         return pd.DataFrame(rolling_records)
@@ -268,7 +281,6 @@ def calculate_next_3_opponents_stats(team_id, fixtures_list, teams_df, window=5)
 
 
 def build_team_form_multiplier(fixtures_list, teams_df, window=5):
-    """Light own-team form multiplier (0.92 to 1.08) so individual output still dominates."""
     multipliers = {}
     if not fixtures_list or teams_df is None or teams_df.empty:
         return multipliers
@@ -451,7 +463,6 @@ df_players["next_3_opps"] = [x[2] for x in next_3_stats]
 df_players["next_3_opp_goals_scored_avg"] = [x[0] for x in next_3_stats]
 df_players["next_3_opp_goals_conceded_avg"] = [x[1] for x in next_3_stats]
 
-# --- INTEGRATE FAVORABLE FIXTURE STACK INTO DATAFRAME ---
 target_teams_list = ["Ipswich", "IPS", "Hull", "HUL", "Coventry", "COV", "Crystal Palace", "CRY", "Fulham", "Ful", "Sunderland", "SUN", "Man Utd", "MUN"]
 stack_stats = df_players.apply(
     lambda row: check_favorable_fixture_stack(row.get("team"), fixtures, teams_df, target_team_names=target_teams_list, horizon=4, threshold=2),
@@ -465,7 +476,6 @@ df_players["Favorable Run Flag"] = df_players.apply(
     axis=1,
 )
 
-# --- SIDEBAR TOGGLE FOR FIXTURE STACK ---
 st.sidebar.markdown("---")
 st.sidebar.subheader("🎯 Special Fixture Filters")
 favorable_stack_only = st.sidebar.checkbox(
@@ -538,6 +548,7 @@ if data_scope == "Last X Gameweeks":
             ]:
                 if col + "_rolling" in df_players.columns:
                     df_players[col] = df_players[col + "_rolling"].fillna(0)
+                    df_players.drop(columns=[col + "_rolling"], inplace=True)
 
 for c in ["minutes", "total_points", "expected_goal_involvements", "bps", "bonus", "clean_sheets", "influence", "threat", "creativity"]:
     if c in df_players.columns:
@@ -585,7 +596,6 @@ def score_single_fixture(
     influence_p90 = float(row.get("influence_per_90", 0) or 0)
     bps_p90 = float(row.get("bps_per_90", 0) or 0)
 
-    # 1. Core player attacking output (primary driver)
     if pos in ["FWD", "MID", "FORWARD", "MIDFIELDER"]:
         attacking_pts = (xgi_p90 * 2.9) + (threat_p90 * 1.3)
     elif pos in ["DEF", "DEFENDER"]:
@@ -595,12 +605,11 @@ def score_single_fixture(
 
     attacking_pts = min(attacking_pts, 6.2)
 
-    # 2. Asymmetric Opponent Level (hard fixtures penalize more than easy fixtures boost)
     fdr = float(fdr_val if fdr_val is not None else 3.0)
     if fdr <= 3.0:
-        fdr_nudge = 1.0 + ((3.0 - fdr) * 0.05)   # FDR 2 -> 1.05, FDR 1 -> 1.10
+        fdr_nudge = 1.0 + ((3.0 - fdr) * 0.05)
     else:
-        fdr_nudge = 1.0 - ((fdr - 3.0) * 0.11)   # FDR 4 -> 0.89, FDR 5 -> 0.78
+        fdr_nudge = 1.0 - ((fdr - 3.0) * 0.11)
 
     opp_level_nudge = 1.0
     if opp_id and int(opp_id) in team_strength_map:
@@ -616,7 +625,6 @@ def score_single_fixture(
 
     opp_level_nudge = max(0.82, min(1.08, opp_level_nudge))
 
-    # 3. Opponent Recent Form (tight defense / good form reduces expected returns)
     opp_scored = float(opp_scored_rate if opp_scored_rate is not None else 1.2)
     opp_conceded = float(opp_conceded_rate if opp_conceded_rate is not None else 1.2)
 
@@ -629,10 +637,8 @@ def score_single_fixture(
 
     opp_form_nudge = max(0.84, min(1.08, opp_form_nudge))
 
-    # Combined fixture factor: ~0.62x in brutal away games up to ~1.22x in soft home games
     fixture_factor = max(0.62, min(1.22, fdr_nudge * opp_level_nudge * opp_form_nudge))
 
-    # 4. Clean sheet & secondary components
     cs_base = 3.5 if pos in ["GKP", "DEF", "GOALKEEPER", "DEFENDER"] else (0.8 if pos in ["MID", "MIDFIELDER"] else 0.0)
     defensive_pts = cs_base * (0.75 + 0.25 * fixture_factor) * 0.5
 
@@ -649,6 +655,7 @@ def score_single_fixture(
         pts += 0.15
 
     return round(max(0.0, min(pts, 15.0)), 2)
+
 
 def calculate_predicted_points(row):
     return score_single_fixture(
@@ -764,6 +771,84 @@ else:
 
 filtered_df["Player"] = filtered_df["first_name"] + " " + filtered_df["second_name"]
 
+
+# --- BUY / HOLD / SELL SIGNAL BUILDER ---
+def get_transfer_action(row, horizon_mode="Next 1 GW", scope="Season Totals", window_size=5):
+    pred_per_gw = (
+        float(row.get("predicted_3gw_points", 0.0) or 0.0) / 3.0
+        if horizon_mode == "Next 3 GWs (Total)"
+        else float(row.get("predicted_gw_points", 0.0) or 0.0)
+    )
+    trend_delta = float(row.get("form_trend_delta", 0.0) or 0.0)
+
+    if scope == "Last X Gameweeks" and window_size > 0:
+        form_val = float(row.get("total_points", 0.0) or 0.0) / float(window_size)
+    else:
+        form_val = float(row.get("form", 0.0) or 0.0)
+
+    fdr_val = float(row.get("dynamic_fdr", 3.0) or 3.0)
+    vuln_val = float(row.get("opponent_vulnerability", 1.0) or 1.0)
+    has_stack = bool(row.get("has_fixture_stack", False))
+    mins_val = float(row.get("minutes", 0.0) or 0.0)
+
+    score = 0.0
+
+    if trend_delta > 0.10:
+        score += 1.0
+    elif trend_delta < -0.10:
+        score -= 1.0
+
+    if form_val >= 5.5:
+        score += 0.75
+    elif form_val < 2.5:
+        score -= 0.75
+
+    if fdr_val <= 2.6:
+        score += 1.0
+    elif fdr_val >= 3.6:
+        score -= 1.0
+
+    if vuln_val > 1.2:
+        score += 0.5
+    if has_stack:
+        score += 0.5
+
+    if pred_per_gw >= 5.0:
+        score += 0.75
+    elif pred_per_gw < 2.5:
+        score -= 0.75
+
+    min_mins_threshold = min(180.0, window_size * 45.0) if scope == "Last X Gameweeks" else 180.0
+    if mins_val < min_mins_threshold:
+        score -= 0.5
+
+    if score >= 1.25:
+        return "🟢 Buy"
+    elif score <= -1.0:
+        return "🔴 Sell"
+    return "🟡 Hold"
+
+
+filtered_df["transfer_action"] = filtered_df.apply(
+    lambda r: get_transfer_action(
+        r,
+        horizon_mode=forecast_horizon_mode,
+        scope=data_scope,
+        window_size=rolling_window_size,
+    ),
+    axis=1,
+)
+
+# --- PLAYER NAME SEARCH BAR ---
+player_search = st.text_input(
+    "🔎 Search Player",
+    placeholder="Type a player name to filter the table...",
+)
+if player_search.strip():
+    filtered_df = filtered_df[
+        filtered_df["Player"].str.contains(player_search.strip(), case=False, na=False)
+    ]
+
 # --- TOP KPI SUMMARY CARDS ---
 if not filtered_df.empty:
     st.markdown("---")
@@ -798,7 +883,7 @@ if not filtered_df.empty:
     st.markdown("---")
 
 desired_display_columns = [
-    "Player", "team_name", "position", "now_cost",
+    "Player", "transfer_action", "team_name", "position", "now_cost",
     "predicted_gw_points", "predicted_3gw_points",
     "Favorable Run Flag", "form_status", "form_trend_delta", "opponent_vulnerability",
     "opp_goals_scored_per_match", "opp_goals_conceded_per_match", "dynamic_fdr",
@@ -816,6 +901,7 @@ st.subheader(f"Matching Shortlist ({len(filtered_df)} players found — sorted b
 if not filtered_df.empty:
     renamed_df = filtered_df[display_columns].rename(
         columns={
+            "transfer_action": "Verdict",
             "team_name": "Team",
             "position": "Pos",
             "now_cost": "Price (£m)",
@@ -850,7 +936,11 @@ if not filtered_df.empty:
         selection_mode="multi-row",
     )
 
-    selected_indices = event.selection.get("rows", [])
+    selected_rows = getattr(event.selection, "rows", None)
+    if selected_rows is None and isinstance(event.selection, dict):
+        selected_rows = event.selection.get("rows", [])
+    selected_indices = selected_rows or []
+
     if selected_indices:
         st.markdown("---")
         st.subheader("⚔️ Head-to-Head Player Comparison")
@@ -863,7 +953,7 @@ if not filtered_df.empty:
     st.markdown("This table breaks down the average goals scored and conceded by each player's **next 3 upcoming opponents** (based on their recent form).")
 
     next_3_display_cols = [
-        "Player", "team_name", "position", "now_cost",
+        "Player", "transfer_action", "team_name", "position", "now_cost",
         "next_3_opps", "next_3_opp_goals_scored_avg", "next_3_opp_goals_conceded_avg",
         "predicted_gw_points", "predicted_3gw_points", "predicted_3gw_avg",
     ]
@@ -871,6 +961,7 @@ if not filtered_df.empty:
 
     renamed_next_3_df = filtered_df[available_next_3_cols].rename(
         columns={
+            "transfer_action": "Verdict",
             "team_name": "Team",
             "position": "Pos",
             "now_cost": "Price (£m)",
