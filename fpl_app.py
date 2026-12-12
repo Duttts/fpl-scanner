@@ -800,7 +800,7 @@ def get_transfer_action(row, horizon_mode="Next 1 GW", scope="Season Totals", wi
 
     if form_val >= 5.0:
         score += 0.75
-    elif form_val < 2.5:
+    elif form_val < 2.6:
         score -= 0.75
 
     # Mutually exclusive FDR tiers (no compounding)
