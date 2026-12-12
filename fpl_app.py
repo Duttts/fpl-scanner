@@ -820,7 +820,7 @@ def get_transfer_action(row, horizon_mode="Next 1 GW", scope="Season Totals", wi
 
     if pred_per_gw >= 5.0:
         score += 0.75
-    elif pred_per_gw < 3.0:
+    elif pred_per_gw < 3.5:
         score -= 0.75
 
     min_mins_threshold = min(180.0, window_size * 45.0) if scope == "Last X Gameweeks" else 180.0
