@@ -794,9 +794,9 @@ def get_transfer_action(row, horizon_mode="Next 1 GW", scope="Season Totals", wi
     score = 0.0
 
     if trend_delta > 0.10:
-        score += 1.0
+        score += 0.10
     elif trend_delta < -0.10:
-        score -= 1.0
+        score -= 0.10
 
     if form_val >= 5.0:
         score += 0.75
