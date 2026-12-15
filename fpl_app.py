@@ -18,7 +18,7 @@ st.markdown(
 @st.cache_data(ttl=3600)
 def load_fpl_data():
     url_bootstrap = "https://fantasy.premierleague.com/api/bootstrap-static/"
-    url_fixtures = "https://fantasy.premierleague.com/api/fixtures/"
+url_fixtures = "https://fantasy.premierleague.com/api/fixtures/"
 
     try:
         response_b = requests.get(url_bootstrap, timeout=15)
@@ -70,8 +70,9 @@ df_players = build_defensive_metric(df_players)
 def _fetch_single_player_history(pid, num_gameweeks):
     try:
         r = requests.get(
-            f"https://fantasy.premierleague.com/api/element-summary/{pid}/",
-            timeout=10,
+    f"https://fantasy.premierleague.com/api/element-summary/{pid}/",
+    timeout=10,
+)
         )
         if r.status_code != 200:
             return None
