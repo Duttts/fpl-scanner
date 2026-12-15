@@ -96,6 +96,9 @@ def _fetch_single_player_history(pid, num_gameweeks):
             return None
 
         sum_mins = sum(int(g.get("minutes", 0) or 0) for g in recent_matches)
+        sum_goals = sum(int(g.get("goals_scored", 0) or 0) for g in recent_matches)
+        sum_assists = sum(int(g.get("assists", 0) or 0) for g in recent_matches)
+        sum_gi = sum_goals + sum_assists
         sum_xg = sum(float(g.get("expected_goals", 0) or 0) for g in recent_matches)
         sum_xa = sum(float(g.get("expected_assists", 0) or 0) for g in recent_matches)
         sum_inf = sum(float(g.get("influence", 0) or 0) for g in recent_matches)
@@ -154,6 +157,9 @@ def _fetch_single_player_history(pid, num_gameweeks):
             "id": pid,
             "minutes": sum_mins,
             "total_points": sum_pts,
+            "goals_scored": sum_goals,
+            "assists": sum_assists,
+            "goal_involvements": sum_gi,
             "expected_goals": sum_xg,
             "expected_assists": sum_xa,
             "expected_goal_involvements": sum_xg + sum_xa,
@@ -371,11 +377,17 @@ data_scope = st.sidebar.radio("Data Scope", options=scope_options)
 rolling_window_size = 5
 if data_scope == "Last X Gameweeks":
     rolling_window_size = st.sidebar.slider(
-        "Gameweek Window Size", min_value=1, max_value=10, value=5, step=1
+        "Gameweek Window Size", min_value=1, max_value=10, value=3, step=1
     )
     target_sample_mins = rolling_window_size * 90.0
 else:
     target_sample_mins = 450.0
+
+no_goals_or_assists = st.sidebar.checkbox(
+    "💎 No Goals or Assists (0 G + 0 A)",
+    value=False,
+    help="Shows only players with 0 goals and 0 assists across the selected gameweek window / scope.",
+)
 
 positions = ["All"] + list(df_players["position"].unique())
 selected_position = st.sidebar.selectbox("Position", positions)
@@ -517,7 +529,7 @@ else:
     min_bps = st.sidebar.number_input("Min BPS Per 90", min_value=0.0, value=0.0, step=5.0)
 
 numeric_cols = [
-    "now_cost", "total_points", "influence", "threat", "creativity",
+    "now_cost", "total_points", "goals_scored", "assists", "influence", "threat", "creativity",
     "selected_by_percent", "form", "expected_goals", "expected_assists",
     "expected_goal_involvements", "minutes", "dynamic_fdr", "next_fixture_fdr",
     "bps", "bonus", "clean_sheets", "defensive_contributions", "opponent_vulnerability",
@@ -527,6 +539,8 @@ numeric_cols = [
 for col in numeric_cols:
     if col in df_players.columns:
         df_players[col] = pd.to_numeric(df_players[col], errors="coerce").fillna(0)
+
+df_players["goal_involvements"] = df_players.get("goals_scored", 0) + df_players.get("assists", 0)
 
 if "form_status" not in df_players.columns:
     df_players["form_status"] = "Stable ➡️"
@@ -542,15 +556,16 @@ if data_scope == "Last X Gameweeks":
                 rolling_df, on="id", how="left", suffixes=("", "_rolling")
             )
             for col in [
-                "minutes", "total_points", "expected_goals", "expected_assists",
-                "expected_goal_involvements", "influence", "creativity", "threat",
-                "bps", "bonus", "clean_sheets", "defensive_contributions", "form_trend_delta", "form_status",
+                "minutes", "total_points", "goals_scored", "assists", "goal_involvements",
+                "expected_goals", "expected_assists", "expected_goal_involvements",
+                "influence", "creativity", "threat", "bps", "bonus", "clean_sheets",
+                "defensive_contributions", "form_trend_delta", "form_status",
             ]:
                 if col + "_rolling" in df_players.columns:
                     df_players[col] = df_players[col + "_rolling"].fillna(0)
                     df_players.drop(columns=[col + "_rolling"], inplace=True)
 
-for c in ["minutes", "total_points", "expected_goal_involvements", "bps", "bonus", "clean_sheets", "influence", "threat", "creativity"]:
+for c in ["minutes", "total_points", "goals_scored", "assists", "goal_involvements", "expected_goal_involvements", "bps", "bonus", "clean_sheets", "influence", "threat", "creativity"]:
     if c in df_players.columns:
         df_players[c] = pd.to_numeric(df_players[c], errors="coerce").fillna(0)
 
@@ -724,6 +739,9 @@ if selected_position != "All":
 filtered_df = filtered_df[filtered_df["now_cost"] <= max_price]
 filtered_df = filtered_df[filtered_df["dynamic_fdr"] <= max_fdr]
 
+if no_goals_or_assists:
+    filtered_df = filtered_df[filtered_df["goal_involvements"] == 0]
+
 if favorable_stack_only:
     filtered_df = filtered_df[filtered_df["has_fixture_stack"] == True]
 
@@ -895,7 +913,7 @@ desired_display_columns = [
     "predicted_gw_points", "predicted_3gw_points",
     "Favorable Run Flag", "form_status", "form_trend_delta", "opponent_vulnerability",
     "opp_goals_scored_per_match", "opp_goals_conceded_per_match", "dynamic_fdr",
-    "form", "total_points", "points_per_90", "expected_goal_involvements",
+    "form", "total_points", "points_per_90", "goal_involvements", "expected_goal_involvements",
     "clean_sheets", "defensive_contributions", "threat", "creativity", "influence", "bonus",
     "minutes", "selected_by_percent",
 ]
@@ -925,6 +943,7 @@ if not filtered_df.empty:
             "form": "Form",
             "total_points": "Points",
             "points_per_90": "Pts/90",
+            "goal_involvements": "G+A",
             "expected_goal_involvements": "xGI",
             "clean_sheets": "Clean Sheets",
             "defensive_contributions": "Def Contrib",
@@ -985,3 +1004,4 @@ if not filtered_df.empty:
 
 else:
     st.warning("No players match this exact combination of filters. Try loosening your thresholds.")
+```[cite: 1]
