@@ -1004,5 +1004,5 @@ if not filtered_df.empty:
 
 else:
     st.warning("No players match this exact combination of filters. Try loosening your thresholds.")
-```[cite: 1]
+
 
