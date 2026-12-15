@@ -68,11 +68,13 @@ df_players = build_defensive_metric(df_players)
 
 
 def _fetch_single_player_history(pid, num_gameweeks):
-    try:
+       try:
         r = requests.get(
-    f"https://fantasy.premierleague.com/api/element-summary/{pid}/",
-    timeout=10,
+            f"https://fantasy.premierleague.com/api/element-summary/{pid}/",
+            timeout=10,
         )
+        if r.status_code != 200:
+            return None
         if r.status_code != 200:
             return None
         history = r.json().get("history", [])
