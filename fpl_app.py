@@ -18,7 +18,7 @@ st.markdown(
 @st.cache_data(ttl=3600)
 def load_fpl_data():
     url_bootstrap = "https://fantasy.premierleague.com/api/bootstrap-static/"
-url_fixtures = "https://fantasy.premierleague.com/api/fixtures/"
+    url_fixtures = "https://fantasy.premierleague.com/api/fixtures/"
 
     try:
         response_b = requests.get(url_bootstrap, timeout=15)
