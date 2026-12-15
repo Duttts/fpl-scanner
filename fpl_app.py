@@ -17,8 +17,8 @@ st.markdown(
 # --- 2. LOAD LIVE FPL & FIXTURE DATA ---
 @st.cache_data(ttl=3600)
 def load_fpl_data():
-    url_bootstrap = "https://fantasy.premierleague.com/api/bootstrap-static/"
-    url_fixtures = "https://fantasy.premierleague.com/api/fixtures/"
+    url_bootstrap = "[https://fantasy.premierleague.com/api/bootstrap-static/](https://fantasy.premierleague.com/api/bootstrap-static/)"
+    url_fixtures = "[https://fantasy.premierleague.com/api/fixtures/](https://fantasy.premierleague.com/api/fixtures/)"
 
     try:
         response_b = requests.get(url_bootstrap, timeout=15)
@@ -70,7 +70,7 @@ df_players = build_defensive_metric(df_players)
 def _fetch_single_player_history(pid, num_gameweeks):
     try:
         r = requests.get(
-            f"https://fantasy.premierleague.com/api/element-summary/{pid}/",
+            f"[https://fantasy.premierleague.com/api/element-summary/](https://fantasy.premierleague.com/api/element-summary/){pid}/",
             timeout=10,
         )
         if r.status_code != 200:
@@ -1004,4 +1004,3 @@ if not filtered_df.empty:
 
 else:
     st.warning("No players match this exact combination of filters. Try loosening your thresholds.")
-```[cite: 1]
