@@ -318,6 +318,47 @@ def build_team_form_multiplier(fixtures_list, teams_df, window=5):
     return multipliers
 
 
+def build_team_att_def_form(fixtures_list, teams_df, window=5):
+    att_map = {}
+    def_map = {}
+    summary_map = {}
+    if not fixtures_list or teams_df is None or teams_df.empty:
+        return att_map, def_map, summary_map
+
+    for team_id in teams_df["id"]:
+        tid = int(team_id)
+        finished = [
+            f for f in fixtures_list
+            if (f.get("team_h") == tid or f.get("team_a") == tid) and f.get("finished")
+        ]
+        finished = sorted(finished, key=lambda x: x.get("event", 0), reverse=True)[:window]
+        if not finished:
+            att_map[tid] = 1.3
+            def_map[tid] = 1.3
+            summary_map[tid] = "N/A"
+            continue
+
+        gf_sum = 0.0
+        ga_sum = 0.0
+        for m in finished:
+            h_g = float(m.get("team_h_score", 0) or 0)
+            a_g = float(m.get("team_a_score", 0) or 0)
+            if m.get("team_h") == tid:
+                gf_sum += h_g
+                ga_sum += a_g
+            else:
+                gf_sum += a_g
+                ga_sum += h_g
+
+        avg_gf = round(gf_sum / len(finished), 2)
+        avg_ga = round(ga_sum / len(finished), 2)
+        att_map[tid] = avg_gf
+        def_map[tid] = avg_ga
+        summary_map[tid] = f"GF {avg_gf:.2f} | GA {avg_ga:.2f}"
+
+    return att_map, def_map, summary_map
+
+
 # --- FAVORABLE FIXTURE STACK CALCULATOR ---
 def check_favorable_fixture_stack(
     team_id,
@@ -448,6 +489,39 @@ df_players["upcoming_opponent_name"] = df_players["upcoming_opponent_team_id"].m
 team_form_multiplier_map = build_team_form_multiplier(fixtures, teams_df, window=5)
 df_players["own_team_form_mult"] = df_players["team"].map(team_form_multiplier_map).fillna(1.0)
 
+st.sidebar.markdown("---")
+st.sidebar.subheader("📊 Own Team Recent Form Filter")
+team_form_gws = st.sidebar.number_input(
+    "Team Form Gameweeks (Last N)",
+    min_value=1,
+    max_value=15,
+    value=5,
+    step=1,
+)
+min_own_team_gf = st.sidebar.number_input(
+    "Min Own Team Avg Goals Scored (≥)",
+    min_value=0.0,
+    max_value=5.0,
+    value=0.0,
+    step=0.1,
+    format="%.1f",
+)
+max_own_team_ga = st.sidebar.number_input(
+    "Max Own Team Avg Goals Conceded (≤)",
+    min_value=0.0,
+    max_value=5.0,
+    value=5.0,
+    step=0.1,
+    format="%.1f",
+)
+
+team_gf_map, team_ga_map, team_att_def_str_map = build_team_att_def_form(
+    fixtures, teams_df, window=int(team_form_gws)
+)
+df_players["own_team_avg_gf"] = df_players["team"].map(team_gf_map).fillna(1.3)
+df_players["own_team_avg_ga"] = df_players["team"].map(team_ga_map).fillna(1.3)
+df_players["own_team_att_def_str"] = df_players["team"].map(team_att_def_str_map).fillna("N/A")
+
 team_strength_map = {}
 for _, t_row in teams_df.iterrows():
     team_strength_map[int(t_row["id"])] = {
@@ -535,6 +609,7 @@ numeric_cols = [
     "bps", "bonus", "clean_sheets", "defensive_contributions", "opponent_vulnerability",
     "opp_goals_scored_per_match", "opp_goals_conceded_per_match",
     "next_3_opp_goals_scored_avg", "next_3_opp_goals_conceded_avg",
+    "own_team_avg_gf", "own_team_avg_ga",
 ]
 for col in numeric_cols:
     if col in df_players.columns:
@@ -739,6 +814,11 @@ if selected_position != "All":
 filtered_df = filtered_df[filtered_df["now_cost"] <= max_price]
 filtered_df = filtered_df[filtered_df["dynamic_fdr"] <= max_fdr]
 
+filtered_df = filtered_df[
+    (filtered_df["own_team_avg_gf"] >= min_own_team_gf)
+    & (filtered_df["own_team_avg_ga"] <= max_own_team_ga)
+]
+
 if no_goals_or_assists:
     filtered_df = filtered_df[filtered_df["goal_involvements"] == 0]
 
@@ -911,6 +991,7 @@ if not filtered_df.empty:
 desired_display_columns = [
     "Player", "transfer_action", "team_name", "position", "now_cost",
     "predicted_gw_points", "predicted_3gw_points",
+    "own_team_att_def_str",
     "Favorable Run Flag", "form_status", "form_trend_delta", "opponent_vulnerability",
     "opp_goals_scored_per_match", "opp_goals_conceded_per_match", "dynamic_fdr",
     "form", "total_points", "points_per_90", "goal_involvements", "expected_goal_involvements",
@@ -933,6 +1014,7 @@ if not filtered_df.empty:
             "now_cost": "Price (£m)",
             "predicted_gw_points": "Predicted GW Pts",
             "predicted_3gw_points": "Predicted 3-GW Pts",
+            "own_team_att_def_str": f"Team Form (Last {int(team_form_gws)})",
             "Favorable Run Flag": "Fixture Stack Run",
             "form_status": "Form Trend",
             "form_trend_delta": "Trend Delta (+/-)",
@@ -1004,5 +1086,8 @@ if not filtered_df.empty:
 
 else:
     st.warning("No players match this exact combination of filters. Try loosening your thresholds.")
+```[cite: 1]
 
+Once you paste this into GitHub and run it, leave `Min Own Team Avg Goals Scored` at `0.0` and `Max Own Team Avg Goals Conceded` at `5.0` if you just want to inspect the new `Team Form (Last N)` column first before typing in cutoffs[cite: 1].
 
+<FollowUp label="Want to make the conceded filter apply only to defenders and GKs?" query="Update the own-team max goals conceded filter in my updated FPL scanner so it only filters DEF and GKP players instead of all positions."/>
