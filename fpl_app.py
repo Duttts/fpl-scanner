@@ -1086,8 +1086,3 @@ if not filtered_df.empty:
 
 else:
     st.warning("No players match this exact combination of filters. Try loosening your thresholds.")
-```[cite: 1]
-
-Once you paste this into GitHub and run it, leave `Min Own Team Avg Goals Scored` at `0.0` and `Max Own Team Avg Goals Conceded` at `5.0` if you just want to inspect the new `Team Form (Last N)` column first before typing in cutoffs[cite: 1].
-
-<FollowUp label="Want to make the conceded filter apply only to defenders and GKs?" query="Update the own-team max goals conceded filter in my updated FPL scanner so it only filters DEF and GKP players instead of all positions."/>
