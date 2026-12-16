@@ -232,7 +232,7 @@ def calculate_recent_opponent_stats(opponent_id, fixtures_list, window=5):
     return round(vulnerability_score, 2), round(scored_per_match, 2), round(conceded_per_match, 2)
 
 
-def calculate_next_3_opponents_stats(team_id, fixtures_list, teams_df, window=5):
+def calculate_next_3_opponents_stats(team_id, fixtures_list, teams_df, window=4):
     if not team_id or pd.isna(team_id) or not fixtures_list:
         return 0.0, 0.0, "None"
 
